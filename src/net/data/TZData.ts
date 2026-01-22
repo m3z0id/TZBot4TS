@@ -1,3 +1,3 @@
 export interface TZData {
-    getRequestType(): string;
+    getRequestType(): number;
 }

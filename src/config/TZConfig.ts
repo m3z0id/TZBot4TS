@@ -7,11 +7,11 @@ export class TZConfig {
     encryptionKey: string | null;
     gunzip: boolean;
 
-    private constructor(address: string, port: number, apiKey: string, encryptionKey?: string) {
+    private constructor(address: string, port: number, apiKey: string, gunzip: boolean, encryptionKey?: string) {
         this.address = address;
         this.port = port;
         this.apiKey = apiKey;
-        this.gunzip = false;
+        this.gunzip = gunzip;
         this.encryptionKey = encryptionKey ? encryptionKey : null;
     }
 

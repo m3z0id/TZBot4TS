@@ -8,26 +8,38 @@ export class AES256Factory {
         else this.key = key;
     }
 
-    public encrypt(msg: Buffer | string): Buffer {
-        if(typeof msg === 'string') return this.encrypt(Buffer.from(msg));
-        const iv = crypto.randomBytes(16)
-        const cipher = crypto.createCipheriv("aes-256-cbc", this.key, iv);
+    public encrypt(msg: Buffer | string, additional: Buffer | string | null = null): Buffer {
+        if (typeof msg === "string") {
+            return this.encrypt(Buffer.from(msg));
+        }
 
-        return Buffer.concat([
-            iv,
+        const iv = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv("aes-256-gcm", this.key, iv);
+        if(additional) cipher.setAAD(Buffer.from(additional), {plaintextLength: msg.length})
+
+        const ciphertext = Buffer.concat([
             cipher.update(msg),
             cipher.final()
         ]);
+
+        const tag = cipher.getAuthTag();
+
+        return Buffer.concat([iv, ciphertext, tag]);
     }
 
-    public decrypt(msg: Buffer): Buffer {
-        const iv = msg.slice(0, 16);
-        const ciphertext = msg.slice(16);
-        const cipher = crypto.createDecipheriv("aes-256-cbc", this.key, iv);
+
+    public decrypt(msg: Buffer, additional: Buffer | string | null = null): Buffer {
+        const iv = msg.slice(0, 12);
+        const tag = msg.slice(msg.length - 16);
+        const ciphertext = msg.slice(12, msg.length - 16);
+
+        const decipher = crypto.createDecipheriv("aes-256-gcm", this.key, iv);
+        decipher.setAuthTag(tag);
+        if(additional) decipher.setAAD(Buffer.from(additional), {plaintextLength: msg.length})
 
         return Buffer.concat([
-            cipher.update(ciphertext),
-            cipher.final()
+            decipher.update(ciphertext),
+            decipher.final()
         ]);
     }
 }

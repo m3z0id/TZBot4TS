@@ -7,6 +7,8 @@ import {decode, encode} from "@msgpack/msgpack";
 import {gunzip, gzip} from "zlib";
 import {promisify} from "util";
 import {AES256Factory} from "../crypto/AES256Factory.js";
+import {removeEmptyValues} from "./data/RequestData.js";
+import {ChaCha20Factory} from "../crypto/ChaCha20Factory.js";
 
 const gzipAsync = promisify(gzip);
 const gunzipAsync = promisify(gunzip);
@@ -17,6 +19,7 @@ export class TZBot {
     private readonly addr: string;
     private readonly port: number;
     private readonly aes: AES256Factory | null;
+    private readonly chacha: ChaCha20Factory | null;
 
     constructor(config: TZConfig) {
         if (config.port < 0 || config.port > 65535) {
@@ -28,38 +31,41 @@ export class TZBot {
         this.addr = config.address;
         this.port = config.port;
         this.aes = config.encryptionKey ? new AES256Factory(config.encryptionKey) : null;
+        this.chacha = config.encryptionKey ? new ChaCha20Factory(config.encryptionKey) : null;
     }
 
     private async applyFlags(payload: TZRequest, ...flags: TZFlag[]): Promise<Buffer> {
-        const headerLen = flags.length + 3;
+        const headerLen = 7;
         const header = Buffer.alloc(headerLen);
 
-        let payloadBytes: Buffer = Buffer.from(JSON.stringify(payload));
+        const omitted: TZRequest = removeEmptyValues(payload);
+        let payloadBytes: Buffer = Buffer.from(JSON.stringify(omitted));
 
         header[0] = "t".charCodeAt(0);
         header[1] = "z".charCodeAt(0);
         header[2] = headerLen;
-
-        const seen: Array<TZFlag> = []
-        for (let i = 0; i < flags.length; i++) {
-            // @ts-ignore
-            if(seen.includes(flags[i])) continue;
-            // @ts-ignore
-            seen.push(flags[i]);
-            if(flags[i] === TZFlag.ENCRYPT && this.aes == null) continue;
-            // @ts-ignore
-            header[3 + i] = flags[i].charCodeAt(0)
-        }
-
+        header[3] = payload.getRequestType()!!
+        header[4] = flags.reduce((acc, n) => acc | n, 0);
 
         if(flags.includes(TZFlag.MSGPACK)) {
-            payloadBytes = Buffer.from(encode(payload))
+            payloadBytes = Buffer.from(encode(omitted))
         }
         if(flags.includes(TZFlag.GUNZIP)) {
             payloadBytes = await gzipAsync(payloadBytes)
         }
-        if(flags.includes(TZFlag.ENCRYPT) && this.aes) {
-            payloadBytes = this.aes.encrypt(payloadBytes);
+        if((flags.includes(TZFlag.AES) && this.aes) || (flags.includes(TZFlag.CHACHA20) && this.chacha)) {
+            header[5] = ((payloadBytes.length + 28) >> 8) & 0xFF;
+            header[6] = (payloadBytes.length + 28) & 0xFF;
+
+            if(flags.includes(TZFlag.AES) && this.aes) {
+                payloadBytes = this.aes.encrypt(payloadBytes, header);
+            } else if(flags.includes(TZFlag.CHACHA20) && this.chacha) {
+                payloadBytes = this.chacha.encrypt(payloadBytes, header);
+            }
+
+        } else {
+            header[5] = (payloadBytes.length >> 8) & 0xFF;
+            header[6] = payloadBytes.length & 0xFF;
         }
 
         return Buffer.concat([
@@ -69,32 +75,34 @@ export class TZBot {
     }
 
     private async rebuildFromFlags(response: Buffer): Promise<TZResponse | null> {
-        if(response.length < 3) return null;
-        // @ts-ignore
-        if(String.fromCharCode(response[0]) !== "t" || String.fromCharCode(response[1]) !== "z" || response[2] < 3) return null;
+        if (response.length < 6) return null;
 
-        const header = response.slice(0, response[2]);
-        let body: Buffer = response.slice(response[2] as number);
-
-        const headerLen = response[2];
-
-        const flags: TZFlag[] = [];
-        // @ts-ignore
-        for(let i = 3; i < headerLen; i++) {
-            // @ts-ignore
-            const currentFlag = TZFlag.fromValue(header[i]);
-            if(currentFlag == null) return null;
-            flags.push(currentFlag)
+        if (response[0] !== "t".charCodeAt(0) ||
+            response[1] !== "z".charCodeAt(0) ||
+            response[2] !== 6) {
+            return null;
         }
 
-        if(flags.includes(TZFlag.ENCRYPT)) {
-            if(this.aes === null) return null;
-            body = this.aes.decrypt(body);
+        const header = response.subarray(0, response[2]);
+        const flagByte = header[3];
+
+        const payloadLen = (header[4] << 8) | header[5];
+        if (response.length !== 6 + payloadLen) return null;
+        let body = response.subarray(response[2], response[2] + payloadLen);
+
+        if (flagByte & TZFlag.AES) {
+            if (!this.aes) return null;
+            body = this.aes.decrypt(body, header);
+        } else if (flagByte & TZFlag.CHACHA20) {
+            if (!this.chacha) return null;
+            body = this.chacha.decrypt(body, header)
         }
-        if(flags.includes(TZFlag.GUNZIP)) {
-            body = await gunzipAsync(body)
+
+        if (flagByte & TZFlag.GUNZIP) {
+            body = await gunzipAsync(body);
         }
-        if(flags.includes(TZFlag.MSGPACK)) {
+
+        if (flagByte & TZFlag.MSGPACK) {
             body = Buffer.from(JSON.stringify(decode(body)));
         }
 
@@ -102,7 +110,7 @@ export class TZBot {
     }
 
     public async send(msg: TZRequest, ...flags: TZFlag[]): Promise<TZResponse | null> {
-        msg.setAPIKey(this.apiKey ? this.apiKey : "");
+        if(msg.getRequestType() != 0) msg.setAPIKey(this.apiKey ? this.apiKey : "");
 
         return new Promise(async (resolve, reject) => {
             const onMessage = async (msg: Buffer)=> {

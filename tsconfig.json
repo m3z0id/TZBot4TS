@@ -13,7 +13,6 @@
     "strict": true, // Enables all strict flags automatically
 
     // Enhanced Type Checking (These are NOT included in strict, so keep them)
-    "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
     "noPropertyAccessFromIndexSignature": true,
     "noImplicitAny": true,

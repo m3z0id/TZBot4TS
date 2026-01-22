@@ -1,25 +1,34 @@
 import {TZData} from "./TZData.js";
 
-export class PingData implements TZData {
-    public getRequestType(): string {
-        return "PING";
+export function removeEmptyValues(obj: any): any {
+    if (Array.isArray(obj)) {
+        return obj.map(removeEmptyValues);
     }
+
+    if (obj !== null && typeof obj === 'object') {
+        const filteredObj: Record<string, any> = {};
+
+        for (const [key, value] of Object.entries(obj)) {
+            const filteredValue = removeEmptyValues(value);
+            if (!(typeof filteredValue === 'object' && filteredValue !== null && Object.keys(filteredValue).length === 0) && !(typeof filteredValue === 'string' && filteredValue.trim() === '')) {
+                filteredObj[key] = filteredValue;
+            }
+        }
+
+        return filteredObj;
+    }
+    return obj;
 }
 
-export class TimezoneFromIPData implements TZData {
-    getRequestType(): string {
-        return "TIMEZONE_FROM_IP";
-    }
-
-    private readonly ip: string;
-    constructor(ip: string) {
-        this.ip = ip;
+export class PingData implements TZData {
+    public getRequestType(): number {
+        return 0;
     }
 }
 
 export class TimezoneFromUserIDData implements TZData {
-    getRequestType(): string {
-        return "TIMEZONE_FROM_USERID";
+    getRequestType(): number {
+        return 1;
     }
 
     private readonly userId: string | number;
@@ -28,9 +37,20 @@ export class TimezoneFromUserIDData implements TZData {
     }
 }
 
+export class TimezoneFromIPData implements TZData {
+    getRequestType(): number {
+        return 2;
+    }
+
+    private readonly ip: string;
+    constructor(ip: string) {
+        this.ip = ip;
+    }
+}
+
 export class TimezoneFromUUIDData implements TZData{
-    public getRequestType(): string {
-        return "TIMEZONE_FROM_UUID";
+    public getRequestType(): number {
+        return 4;
     }
 
     private readonly uuid: string;
@@ -41,8 +61,8 @@ export class TimezoneFromUUIDData implements TZData{
 }
 
 export class UserIDFromUUIDData implements TZData {
-    getRequestType(): string {
-        return "USER_ID_FROM_UUID";
+    getRequestType(): number {
+        return 6;
     }
 
     private readonly uuid: string;
@@ -52,8 +72,8 @@ export class UserIDFromUUIDData implements TZData {
 }
 
 export class UUIDFromUserIDData implements TZData {
-    getRequestType(): string {
-        return "UUID_FROM_USER_ID";
+    getRequestType(): number {
+        return 7;
     }
 
     private readonly userId: string | number
